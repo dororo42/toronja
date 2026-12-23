@@ -33,9 +33,13 @@ namespace SwitchFrontend {
 namespace {
 
 // Toronja updates from its own repository on both consoles: upstream's releases are
-// Dekopon, and must never be installed over this.
+// Dekopon, and must never be installed over this. A fork builds with its own
+// TORONJA_RELEASE_REPO so an update can never reach across projects.
+#ifndef TORONJA_RELEASE_REPO
+#define TORONJA_RELEASE_REPO "Olmectron/toronja"
+#endif
 constexpr std::string_view kReleasesApi =
-    "https://api.github.com/repos/Olmectron/toronja/releases?per_page=20";
+    "https://api.github.com/repos/" TORONJA_RELEASE_REPO "/releases?per_page=20";
 // Each console takes its own file from a release, so a Switch 1 can never install the
 // Switch 2 build or the other way round.
 #if defined(__SWITCH2__)
@@ -49,6 +53,14 @@ constexpr long kRequestTimeoutSeconds = 30;
 constexpr std::uint32_t kNroMagic = 0x304F524E;
 constexpr std::string_view kNotesFileName = "release_notes.txt";
 std::string s_executable_path;
+
+/// libcurl's global state is process-wide and shared with the cover downloader, so it is
+/// initialized once and never torn down: a cleanup here would pull the state out from
+/// under a download running on another thread.
+bool CurlReady() {
+    static const bool ready = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+    return ready;
+}
 
 struct VersionPart {
     bool numeric{};
@@ -416,7 +428,7 @@ int CompareReleaseVersions(const std::string& lhs, const std::string& rhs) {
 
 UpdateCheckResult CheckForUpdate(UpdateChannel channel, const std::atomic<bool>* cancel) {
     UpdateCheckResult result;
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+    if (!CurlReady()) {
         result.error = "Couldn't initialize network services.";
         return result;
     }
@@ -424,7 +436,6 @@ UpdateCheckResult CheckForUpdate(UpdateChannel channel, const std::atomic<bool>*
     std::string request_error;
     const std::optional<std::string> body = GetReleaseJson(cancel, request_error);
     if (!body) {
-        curl_global_cleanup();
         result.error = std::move(request_error);
         LOG_WARNING(Frontend, "Update check failed: {}", result.error);
         return result;
@@ -432,7 +443,6 @@ UpdateCheckResult CheckForUpdate(UpdateChannel channel, const std::atomic<bool>*
 
     const nlohmann::json releases = nlohmann::json::parse(*body, nullptr, false);
     if (!releases.is_array()) {
-        curl_global_cleanup();
         result.error = "GitHub returned invalid release data.";
         LOG_WARNING(Frontend, "Update check failed: {}", result.error);
         return result;
@@ -455,7 +465,6 @@ UpdateCheckResult CheckForUpdate(UpdateChannel channel, const std::atomic<bool>*
             newest = std::move(release);
         }
     }
-    curl_global_cleanup();
 
     if (!newest) {
         result.error = "No release for this console was found.";
@@ -475,7 +484,8 @@ UpdateInstallResult InstallUpdate(const UpdateRelease& release,
                                   const std::string& executable_path,
                                   UpdateProgressCallback progress) {
     UpdateInstallResult result;
-    if (executable_path.empty() || executable_path.find(".nro") == std::string::npos) {
+    if (executable_path.size() < 4 ||
+        executable_path.compare(executable_path.size() - 4, 4, ".nro") != 0) {
         result.error = "The path of the running NRO could not be determined.";
         return result;
     }
@@ -498,7 +508,7 @@ UpdateInstallResult InstallUpdate(const UpdateRelease& release,
     }
 
     DownloadState state{.file = output, .progress = std::move(progress)};
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+    if (!CurlReady()) {
         std::fclose(output);
         std::remove(temporary.c_str());
         result.error = "Couldn't initialize network services.";
@@ -522,7 +532,6 @@ UpdateInstallResult InstallUpdate(const UpdateRelease& release,
     }
     const bool flushed = std::fflush(output) == 0;
     const bool closed = std::fclose(output) == 0;
-    curl_global_cleanup();
     if (download != CURLE_OK || !flushed || !closed) {
         std::remove(temporary.c_str());
         result.error = download != CURLE_OK

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <csetjmp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -199,22 +200,38 @@ u32 ScreenHeight(u8 screen) {
 }
 
 /// BGRA -> JPEG. Returns an empty vector on failure.
-std::vector<u8> EncodeJpeg(const std::vector<u8>& bgra, u32 width, u32 height, int quality) {
-    std::vector<u8> rgb(static_cast<std::size_t>(width) * height * 3);
-    for (std::size_t i = 0, n = static_cast<std::size_t>(width) * height; i < n; ++i) {
-        rgb[i * 3 + 0] = bgra[i * 4 + 2];
-        rgb[i * 3 + 1] = bgra[i * 4 + 1];
-        rgb[i * 3 + 2] = bgra[i * 4 + 0];
+struct JpegError {
+    jpeg_error_mgr pub;
+    jmp_buf jump;
+};
+
+[[noreturn]] void JpegErrorExit(j_common_ptr cinfo) {
+    std::longjmp(reinterpret_cast<JpegError*>(cinfo->err)->jump, 1);
+}
+
+void JpegNoOutput(j_common_ptr) {}
+
+/// The libjpeg calls themselves: nothing here owns a C++ object, so an error longjmp
+/// past the setjmp frame (out of libjpeg's error_exit) cannot skip a destructor. The
+/// BGRA-to-RGB conversion happened in the caller; `out` is libjpeg-malloc'd and freed by
+/// the caller, or by jpeg_destroy_compress here when an error lands.
+bool EncodeJpegImpl(const u8* rgb, u32 width, u32 height, int quality, unsigned char** out,
+                    unsigned long* out_size) {
+    jpeg_compress_struct cinfo{};
+    JpegError error{};
+    cinfo.err = jpeg_std_error(&error.pub);
+    error.pub.error_exit = JpegErrorExit;
+    error.pub.output_message = JpegNoOutput;
+
+    if (setjmp(error.jump)) {
+        jpeg_destroy_compress(&cinfo);
+        *out = nullptr;
+        *out_size = 0;
+        return false;
     }
 
-    jpeg_compress_struct cinfo{};
-    jpeg_error_mgr jerr{};
-    cinfo.err = jpeg_std_error(&jerr);
     jpeg_create_compress(&cinfo);
-
-    unsigned char* out = nullptr;
-    unsigned long out_size = 0;
-    jpeg_mem_dest(&cinfo, &out, &out_size);
+    jpeg_mem_dest(&cinfo, out, out_size);
 
     cinfo.image_width = width;
     cinfo.image_height = height;
@@ -224,17 +241,43 @@ std::vector<u8> EncodeJpeg(const std::vector<u8>& bgra, u32 width, u32 height, i
     jpeg_set_quality(&cinfo, std::clamp(quality, 30, 95), TRUE);
     jpeg_start_compress(&cinfo, TRUE);
     while (cinfo.next_scanline < cinfo.image_height) {
-        JSAMPROW row = rgb.data() + static_cast<std::size_t>(cinfo.next_scanline) * width * 3;
+        JSAMPROW row =
+            const_cast<JSAMPROW>(rgb) + static_cast<std::size_t>(cinfo.next_scanline) * width * 3;
         jpeg_write_scanlines(&cinfo, &row, 1);
     }
     jpeg_finish_compress(&cinfo);
     jpeg_destroy_compress(&cinfo);
+    return true;
+}
 
+std::vector<u8> EncodeJpeg(const std::vector<u8>& bgra, u32 width, u32 height, int quality) {
+    const std::size_t pixels = static_cast<std::size_t>(width) * height;
+    if (pixels == 0 || bgra.size() < pixels * 4) {
+        return {};
+    }
+    std::vector<u8> rgb;
+    unsigned char* out = nullptr;
+    unsigned long out_size = 0;
+    try {
+        rgb.resize(pixels * 3);
+    } catch (const std::exception&) {
+        return {}; // Out of memory: the frame is dropped, as with any other failure.
+    }
+    for (std::size_t i = 0; i < pixels; ++i) {
+        rgb[i * 3 + 0] = bgra[i * 4 + 2];
+        rgb[i * 3 + 1] = bgra[i * 4 + 1];
+        rgb[i * 3 + 2] = bgra[i * 4 + 0];
+    }
+    // A libjpeg error would normally call exit() and take the whole game down with it;
+    // with the handler above it lands here instead, and the caller just drops the frame.
+    if (!EncodeJpegImpl(rgb.data(), width, height, quality, &out, &out_size)) {
+        return {};
+    }
     std::vector<u8> result;
     if (out != nullptr) {
         result.assign(out, out + out_size);
-        std::free(out);
     }
+    std::free(out);
     return result;
 }
 
@@ -248,6 +291,19 @@ void HandlePacket(int sock, const u8* data, std::size_t size, const sockaddr_in&
     const auto now = Clock::now();
 
     if (type == PacketType::Hello && body_size >= 3) {
+        {
+            std::lock_guard lock{s.mutex};
+            const bool same = s.client_active &&
+                              s.client_addr.sin_addr.s_addr == from.sin_addr.s_addr &&
+                              s.client_addr.sin_port == from.sin_port;
+            // While the current receiver is still with us, a Hello from somewhere else
+            // does not take the slot: any device on the network could otherwise point
+            // the stream at itself mid-session. Once the receiver has gone quiet for a
+            // client timeout, a new address is a receiver that restarted and may connect.
+            if (!same && s.client_active && now - s.client_seen <= CLIENT_TIMEOUT) {
+                return;
+            }
+        }
         u8 screen;
         bool is_new;
         {
@@ -332,6 +388,13 @@ void HandlePacket(int sock, const u8* data, std::size_t size, const sockaddr_in&
     } else if (type == PacketType::Command && body_size >= 2) {
         // 1: which screen this console should show (0 its own layout, 1 top, 2 bottom).
         // 2: this console's FPS counter (0 off, 1 on).
+        // Same rule as for Input: commands come from the receiver of this session only.
+        {
+            std::lock_guard lock{s.mutex};
+            if (!s.client_active || s.client_addr.sin_addr.s_addr != from.sin_addr.s_addr) {
+                return;
+            }
+        }
         if (body[0] == 1 && body[1] <= 2) {
             s_pending_layout.store(body[1]);
         } else if (body[0] == 2) {
@@ -341,9 +404,20 @@ void HandlePacket(int sock, const u8* data, std::size_t size, const sockaddr_in&
         }
     } else if (type == PacketType::Amiibo) {
         // An Amiibo read by the receiver's NFC reader: libnx NfpData, then the UID and
-        // the model fields. Anything shorter is not one.
+        // the model fields. Anything shorter is not one. Only the session's receiver may
+        // write one: an Amiibo from anywhere else would be a remote unlock of content.
         constexpr std::size_t NFP = 0x298;
         if (body_size >= NFP + 14) {
+            if (!s_amiibo_wanted.load()) {
+                return; // The game is not looking for one right now.
+            }
+            {
+                std::lock_guard lock{s.mutex};
+                if (!s.client_active ||
+                    s.client_addr.sin_addr.s_addr != from.sin_addr.s_addr) {
+                    return;
+                }
+            }
             std::lock_guard lock{s_amiibo_mutex};
             std::memcpy(s_amiibo_capture.nfp_data.data(), body, NFP);
             std::memcpy(s_amiibo_capture.uid.data(), body + NFP, 7);
@@ -383,6 +457,9 @@ void NetworkThread() {
                  ok ? "waiting for the other console" : "not available");
         if (!ok) {
             LOG_ERROR(Frontend, "GameShare: USB is not available; not sharing");
+            // Same as the wireless failure below: without this the UI keeps saying it is
+            // waiting for the other console, and Start() refuses to try again.
+            s_link_failed.store(true);
             return;
         }
     }
@@ -403,6 +480,7 @@ void NetworkThread() {
         if (local_wireless) {
             StopLocalWirelessHost();
         }
+        s_link_failed.store(true);
         return;
     }
     if (!usb) {

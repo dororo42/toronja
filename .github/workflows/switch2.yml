@@ -88,7 +88,7 @@ jobs:
             switch2-ccache-
 
       - name: Build toronja.nro
-        run: docker run --rm -v "${{ github.workspace }}:/src" dekopon-switch2 docker/switch2/build.sh
+        run: docker run --rm -v "${{ github.workspace }}:/src" dekopon-switch2 docker/switch2/build.sh -DTORONJA_RELEASE_REPO=dororo42/toronja
 
       # Saved even when the build fails, so the next attempt reuses what compiled.
       - name: Save ccache

@@ -5,7 +5,9 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <unordered_map>
 
@@ -91,7 +93,7 @@ std::string FindCoverFile(const std::string& id, bool& full) {
     return {};
 }
 
-std::shared_ptr<const CoverArt> LoadCoverFile(const std::string& path, bool full) {
+std::shared_ptr<const CoverArt> LoadCoverFileInner(const std::string& path, bool full) {
     DecodedImage decoded;
     // Big enough for the selected cover at full size; larger files are scaled down on load.
     const std::string error = DecodeImageFile(path, full ? 900 : 440, 400, decoded);
@@ -115,8 +117,32 @@ std::shared_ptr<const CoverArt> LoadCoverFile(const std::string& path, bool full
     return art;
 }
 
+std::shared_ptr<const CoverArt> LoadCoverFile(const std::string& path, bool full) {
+    // A big library in applet mode can ask for more memory than there is; one cover
+    // failing to load must not take the whole app down.
+    try {
+        return LoadCoverFileInner(path, full);
+    } catch (const std::exception&) {
+        LOG_WARNING(Frontend, "Cover {} is more than the memory there is", path);
+        return nullptr;
+    }
+}
+
 void EvictIfNeeded() {
-    while (s_cache.size() > MAX_CACHED) {
+    // A byte ceiling as well as a count one: the decoded art of 28 big covers would be
+    // far more memory than an applet (Album) boot gets to hold.
+    constexpr std::size_t MAX_CACHE_BYTES = 48 * 1024 * 1024;
+    const auto bytes = [] {
+        std::size_t total = 0;
+        for (const auto& [id, entry] : s_cache) {
+            if (entry.art != nullptr) {
+                total += entry.art->image.px.size() * sizeof(std::uint32_t);
+            }
+        }
+        return total;
+    };
+    while (!s_cache.empty() &&
+           (s_cache.size() > MAX_CACHED || bytes() > MAX_CACHE_BYTES)) {
         auto oldest = s_cache.begin();
         for (auto it = s_cache.begin(); it != s_cache.end(); ++it) {
             if (it->second.last_used < oldest->second.last_used) {
@@ -136,6 +162,24 @@ int AbortWhenCancelled(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
 }
 
 enum class Fetch { Ok, NotThere, Failed };
+
+/// The file at `path` is a JPEG or PNG the decoder can take. The box art comes over the
+/// network (plain http when the console cannot do the secure one), so what landed on the
+/// card is checked to at least be an image before it can take the place of a good cover.
+bool ImageFileOk(const std::string& path) {
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        return false;
+    }
+    unsigned char head[8]{};
+    const std::size_t got = std::fread(head, 1, sizeof(head), file);
+    std::fclose(file);
+    if (got >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF) {
+        return true; // JPEG
+    }
+    static constexpr unsigned char PNG[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    return got >= 8 && std::memcmp(head, PNG, sizeof(PNG)) == 0;
+}
 
 /// Fetches `url` into `path`. The file only appears once the download is complete. `error`
 /// gets libcurl's words when the transfer itself failed (as opposed to the site saying no).
@@ -158,6 +202,11 @@ Fetch Download(const std::string& url, const std::string& path, std::string& err
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, 40L);
         curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
         curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        // Whatever the scheme ends up being, only web addresses are followed, and no
+        // answer is worth more than a few megabytes (a huge file would fill the card).
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+        curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+        curl_easy_setopt(curl, CURLOPT_MAXFILESIZE, 6L * 1024 * 1024);
         curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, message);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteFile);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
@@ -168,9 +217,32 @@ Fetch Download(const std::string& url, const std::string& path, std::string& err
     }
     const long size = std::ftell(file);
     std::fclose(file);
+    if (code == CURLE_OK && size > 1024 && ImageFileOk(partial)) {
+        // Rename the old cover aside first, so a failed rename cannot lose what was
+        // already there.
+        const std::string backup = path + ".old";
+        const bool had_old = FileExists(path);
+        if (had_old && std::rename(path.c_str(), backup.c_str()) != 0) {
+            std::remove(partial.c_str());
+            error = "could not set the old cover aside";
+            return Fetch::Failed;
+        }
+        if (std::rename(partial.c_str(), path.c_str()) == 0) {
+            if (had_old) {
+                std::remove(backup.c_str());
+            }
+            return Fetch::Ok;
+        }
+        if (had_old) {
+            std::rename(backup.c_str(), path.c_str()); // Put the old cover back.
+        }
+        std::remove(partial.c_str());
+        return Fetch::Failed;
+    }
     if (code == CURLE_OK && size > 1024) {
-        std::remove(path.c_str());
-        return std::rename(partial.c_str(), path.c_str()) == 0 ? Fetch::Ok : Fetch::Failed;
+        LOG_WARNING(Frontend, "Covers: {} answered with something that is not an image", url);
+        std::remove(partial.c_str());
+        return Fetch::NotThere;
     }
     std::remove(partial.c_str());
     if (code == CURLE_OK || code == CURLE_HTTP_RETURNED_ERROR) {

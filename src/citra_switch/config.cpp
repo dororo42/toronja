@@ -39,13 +39,39 @@ constexpr std::string_view kOldUserDir = "sdmc:/switch/dekopon/";
 
 constexpr const char* kUserDirPointer = "sdmc:/switch/toronja/user_dir.txt";
 
-// Every "sdmc:/switch/dekopon/" in `text` becomes the new folder. True if any was there.
+// Every "sdmc:/switch/dekopon/" that starts a value in `text` becomes the new folder.
+// True if any was there. A path that only contains the old folder's name deeper in (an
+// archive folder, a backup the user named themselves) is left exactly as it was written.
 bool Rehome(std::string& text) {
     bool changed = false;
-    for (std::size_t at = text.find(kOldUserDir); at != std::string::npos;
-         at = text.find(kOldUserDir, at)) {
-        text.replace(at, kOldUserDir.size(), kDefaultUserDir);
-        changed = true;
+    std::size_t from = 0;
+    for (std::size_t at = text.find(kOldUserDir, from); at != std::string::npos;
+         at = text.find(kOldUserDir, from)) {
+        const std::size_t line_start = at == 0
+                                           ? 0
+                                           : (text.rfind('\n', at - 1) == std::string::npos
+                                                  ? 0
+                                                  : text.rfind('\n', at - 1) + 1);
+        // A value either is the whole text (the user-dir pointer file) or its old folder
+        // follows a `key =` on the line, spaces between.
+        bool value_start = at == 0;
+        if (!value_start) {
+            const std::size_t equals = text.find('=', line_start);
+            if (equals != std::string::npos && equals < at) {
+                std::size_t p = equals + 1;
+                while (p < at && (text[p] == ' ' || text[p] == '\t')) {
+                    ++p;
+                }
+                value_start = p == at;
+            }
+        }
+        if (value_start) {
+            text.replace(at, kOldUserDir.size(), kDefaultUserDir);
+            from = at + kDefaultUserDir.size();
+            changed = true;
+        } else {
+            from = at + kOldUserDir.size();
+        }
     }
     return changed;
 }

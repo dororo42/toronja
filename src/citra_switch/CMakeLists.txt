@@ -89,7 +89,13 @@ find_path(SWITCH_CURL_INCLUDE_DIR curl/curl.h REQUIRED)
 find_library(SWITCH_CURL curl REQUIRED)
 target_include_directories(citra_switch PRIVATE ${SWITCH_FREETYPE_INCLUDE_DIR})
 target_include_directories(citra_switch PRIVATE ${SWITCH_CURL_INCLUDE_DIR})
-target_compile_definitions(citra_switch PRIVATE CURL_STATICLIB DEKOPON_VERSION="${DEKOPON_VERSION}")
+# The repository the in-app updater checks. A fork builds with its own so an update
+# never reaches across projects (see updater.cpp).
+set(TORONJA_RELEASE_REPO "Olmectron/toronja" CACHE STRING
+    "GitHub repo the in-app updater checks for new releases")
+target_compile_definitions(citra_switch PRIVATE
+    CURL_STATICLIB DEKOPON_VERSION="${DEKOPON_VERSION}"
+    TORONJA_RELEASE_REPO="${TORONJA_RELEASE_REPO}")
 # The release notes the app shows are CHANGELOG.md, compiled in: a console that is not
 # online has nowhere else to get them from.
 file(READ "${CMAKE_SOURCE_DIR}/CHANGELOG.md" TORONJA_CHANGELOG)
