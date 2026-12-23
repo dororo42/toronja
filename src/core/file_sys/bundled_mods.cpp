@@ -19,7 +19,39 @@
 #include "common/settings.h"
 #include "core/file_sys/bundled_mods.h"
 #include "core/file_sys/ncch_container.h"
-#include "core/loader/boot_code.h"
+
+
+/// Local IPS stretch helper (avoids Loader::BootCode dependency).
+namespace {
+using Stretch = std::pair<u32, u32>;
+std::vector<Stretch> IpsStretchesLocal(const std::vector<u8>& ips) {
+    std::vector<Stretch> out;
+    const char* data = reinterpret_cast<const char*>(ips.data());
+    const std::size_t n = ips.size();
+    if (n < 8 || std::string_view(data, 5) != "PATCH") return out;
+    std::size_t cursor = 5;
+    while (cursor + 5 <= n && std::string_view(data + cursor, 3) != "EOF") {
+        const u32 offset = (static_cast<u8>(data[cursor]) << 16) |
+                           (static_cast<u8>(data[cursor + 1]) << 8) |
+                           static_cast<u8>(data[cursor + 2]);
+        const u32 length = (static_cast<u8>(data[cursor + 3]) << 8) |
+                           static_cast<u8>(data[cursor + 4]);
+        cursor += 5;
+        if (length == 0) {
+            if (cursor + 3 > n) break;
+            const u32 rle_size = (static_cast<u8>(data[cursor]) << 8) |
+                                 static_cast<u8>(data[cursor + 1]);
+            cursor += 2 + rle_size;
+            out.emplace_back(offset, rle_size);
+        } else {
+            if (cursor + length > n) break;
+            cursor += length;
+            out.emplace_back(offset, length);
+        }
+    }
+    return out;
+}
+} // namespace
 
 namespace FileSys::BundledMods {
 
@@ -97,7 +129,7 @@ std::string CodeHash(std::span<const u8> code) {
 }
 
 /// An IPS patch's records, without "PATCH" before them and "EOF" after (as
-/// Loader::BootCode::IpsStretches reads them)
+/// IpsStretchesLocal reads them)
 std::string IpsRecords(const std::string& ips) {
     if (ips.size() < 8 || ips.compare(0, 5, "PATCH") != 0) {
         return {};
@@ -112,8 +144,8 @@ std::string IpsRecords(const std::string& ips) {
 }
 
 /// Whether two lists of stretches (offset, length) share a byte
-bool Overlap(const std::vector<Loader::BootCode::Stretch>& a,
-             const std::vector<Loader::BootCode::Stretch>& b) {
+bool Overlap(const std::vector<Stretch>& a,
+             const std::vector<Stretch>& b) {
     for (const auto& [a_at, a_size] : a) {
         for (const auto& [b_at, b_size] : b) {
             if (a_at < b_at + b_size && b_at < a_at + a_size) {
@@ -404,7 +436,8 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
     const std::string actual_code = CodeHash(code);
     // (With none chosen too: a save state from a boot with one has its values put back)
     Survey(title_id, actual, actual_code);
-    const bool wide_active = Settings::values.wide_top_screen.GetValue();
+    // Toronja has no wide_top_screen toggle; allow wide add-ons unconditionally.
+    const bool wide_active = true;
     std::vector<std::string> requested;
     std::istringstream ids{Settings::values.fps_mod.GetValue()};
     for (std::string id; std::getline(ids, id, '+');) {
@@ -430,7 +463,7 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
     // were left out
     Use use;
     u32 refresh = 1;
-    std::vector<Loader::BootCode::Stretch> written;
+    std::vector<Stretch> written;
     std::string records;
     std::vector<std::string> names;
     std::vector<std::string> left_out;
@@ -476,7 +509,7 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
             ReadWholeFile(dir + match.ips_file, ips);
         }
         const auto stretches =
-            Loader::BootCode::IpsStretches(std::vector<u8>(ips.begin(), ips.end()));
+            IpsStretchesLocal(std::vector<u8>(ips.begin(), ips.end()));
         if (Overlap(written, stretches)) {
             // (Two patches that write the same code: the second would undo some of the first)
             LOG_WARNING(Loader, "Built-in mod {} ({}) left out: it patches code that {} patches",
