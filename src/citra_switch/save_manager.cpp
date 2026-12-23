@@ -284,14 +284,29 @@ SaveResult ImportSave(const GameEntry& game, SaveKind kind, std::uint64_t extdat
 
     const std::string dest = GuestSaveDir(game, kind, extdata_id);
     // Restoring over a save that holds more files than the backup would otherwise leave the
-    // leftovers behind for the game to read.
-    FileUtil::DeleteDirRecursively(dest);
-    if (!FileUtil::CreateFullPath(dest)) {
+    // leftovers behind for the game to read — and a copy that dies part way must not have
+    // taken the game's own save with it. Stage the backup, then swap it in with renames.
+    const std::string staged = dest + ".importing";
+    FileUtil::DeleteDirRecursively(staged + '/');
+    if (!CopyTree(backup.path, staged + '/')) {
+        FileUtil::DeleteDirRecursively(staged + '/');
         return SaveResult::CopyFailed;
     }
-    if (!CopyTree(backup.path, dest)) {
+    const std::string retired = dest + ".retiring";
+    FileUtil::DeleteDirRecursively(retired + '/');
+    const bool had_old = FileUtil::Exists(dest);
+    if (had_old && !FileUtil::Rename(dest, retired)) {
+        FileUtil::DeleteDirRecursively(staged + '/');
         return SaveResult::CopyFailed;
     }
+    if (!FileUtil::Rename(staged, dest)) {
+        if (had_old) {
+            FileUtil::Rename(retired, dest); // Put the game's own save back.
+        }
+        FileUtil::DeleteDirRecursively(staged + '/');
+        return SaveResult::CopyFailed;
+    }
+    FileUtil::DeleteDirRecursively(retired + '/');
 
     if (kind == SaveKind::ExtData) {
         FileUtil::CreateFullPath(FileSys::GetExtDataPathFromId(SdmcDir(), extdata_id) + "boss/");

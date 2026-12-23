@@ -495,7 +495,9 @@ void NetworkThread() {
 
     std::vector<u8> frame;
     std::vector<u8> packet(HEADER + 17 + CHUNK);
-    u8 recv_buffer[1024];
+    // Every real packet is far smaller than this; a datagram that fills it is somebody
+    // else's noise, received truncated, and is dropped rather than parsed.
+    u8 recv_buffer[2048];
     u32 frame_id = 0;
     auto last_status = Clock::now();
     u32 audio_seq = 0;
@@ -553,7 +555,12 @@ void NetworkThread() {
             const ssize_t got = recvfrom(sock, recv_buffer, sizeof(recv_buffer), 0,
                                          reinterpret_cast<sockaddr*>(&from), &from_len);
             if (got > 0) {
-                HandlePacket(sock, recv_buffer, static_cast<std::size_t>(got), from);
+                if (static_cast<std::size_t>(got) >= sizeof(recv_buffer)) {
+                    LOG_WARNING(Frontend, "GameShare: dropped an oversized packet ({} bytes)",
+                                got);
+                } else {
+                    HandlePacket(sock, recv_buffer, static_cast<std::size_t>(got), from);
+                }
             }
         }
 

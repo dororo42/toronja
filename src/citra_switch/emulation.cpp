@@ -236,6 +236,13 @@ std::string ResolveRomPath(const std::string& rom_arg) {
         LOG_WARNING(Frontend, "ROM argument '{}' is not a loadable 3DS title", rom_arg);
     }
 
+    // The game that ran last is what a bare launch almost certainly means; whatever the
+    // card happens to enumerate first is nobody's choice.
+    const std::string& last_game = GetLastGame();
+    if (!last_game.empty() && FileUtil::Exists(last_game) && IsLoadableRom(last_game)) {
+        return last_game;
+    }
+
     const std::string roms_dir = FileUtil::GetUserPath(FileUtil::UserPath::UserDir) + "roms/";
     FileUtil::CreateFullPath(roms_dir);
 

@@ -192,6 +192,13 @@ public:
         return launch_count;
     }
 
+    /// Whether the boot-time save is worth an SD write: the count lands on the card every
+    /// twentieth launch, and defaults that were materialized this boot get written once so
+    /// a half-written card is not polished on every single start-up.
+    bool ShouldPersistAtLaunch() const {
+        return first_run_defaults || launch_count % 20 == 0;
+    }
+
     void ResetToDefaults() {
         SwitchFrontend::ResetEntriesToDefaults();
         ApplyDefaultMappings();
@@ -202,6 +209,7 @@ private:
     std::unique_ptr<INIReader> config;
     std::string config_loc;
     int launch_count = 0;
+    bool first_run_defaults = false;
 
     void ReadRegistry() {
         for (const SwitchFrontend::SettingEntry& entry : SwitchFrontend::Registry()) {
@@ -212,6 +220,8 @@ private:
             const std::string raw = config->Get(entry.group, entry.id, kAbsentValue);
             if (raw != kAbsentValue) {
                 entry.load(raw);
+            } else {
+                first_run_defaults = true;
             }
         }
     }
@@ -432,8 +442,11 @@ int Bootstrap() {
         FileUtil::Exists(FileUtil::GetUserPath(FileUtil::UserPath::LogDir) + "diag.txt");
     Common::Log::diag_trace = diag_trace;
 
-    // Persist the bumped launch count and any defaulted settings for next time.
-    s_config->Save();
+    // The launch count lands on the card every twentieth start-up, and sooner when this
+    // boot materialized defaults; the count is in memory for the rest.
+    if (s_config->ShouldPersistAtLaunch()) {
+        s_config->Save();
+    }
 
     LOG_INFO(Frontend, "Dekopon launch #{}", s_config->LaunchCount());
     LOG_INFO(Frontend, "Toronja {}{}", DEKOPON_VERSION,
