@@ -41,7 +41,8 @@ std::vector<Stretch> IpsStretchesLocal(const std::vector<u8>& ips) {
             if (cursor + 3 > n) break;
             const u32 rle_size = (static_cast<u8>(data[cursor]) << 8) |
                                  static_cast<u8>(data[cursor + 1]);
-            cursor += 2 + rle_size;
+            // (RLE record: the size and the one value byte, whatever the size)
+            cursor += 3;
             out.emplace_back(offset, rle_size);
         } else {
             if (cursor + length > n) break;
@@ -85,6 +86,15 @@ std::string Trim(const std::string& s) {
         return {};
     }
     return s.substr(first, s.find_last_not_of(" \t\r\n") - first + 1);
+}
+
+/// A whole number as mod.ini accepts it (0x hex included), or nullopt if the line has none
+std::optional<u32> ParseU32(const std::string& s) {
+    try {
+        return static_cast<u32>(std::stoul(s, nullptr, 0));
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
 }
 
 /// The key = value lines of a mod.ini (comments after ';' or '#')
@@ -318,7 +328,7 @@ MatchedVariant MatchVariant(const std::vector<std::pair<std::string, std::string
         } else if (key == "code_hash") {
             primary_code_expected = value;
         } else if (key == "bss") {
-            default_bss = static_cast<u32>(std::stoul(value, nullptr, 0));
+            default_bss = ParseU32(value).value_or(0);
         }
     }
     if (!result.primary_expected.empty() && actual_header == result.primary_expected) {
@@ -341,8 +351,7 @@ MatchedVariant MatchVariant(const std::vector<std::pair<std::string, std::string
             }
             result.matched = true;
             result.ips_file = (ips_name == "-") ? std::string{} : ips_name;
-            result.bss = (in >> bss_str) ? static_cast<u32>(std::stoul(bss_str, nullptr, 0))
-                                         : default_bss;
+            result.bss = (in >> bss_str) ? ParseU32(bss_str).value_or(default_bss) : default_bss;
             return true;
         }
         return false;
@@ -482,8 +491,14 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
             if (key == "name") {
                 name = value;
             } else if (key == "refresh") {
-                mod_refresh =
-                    std::clamp<u32>(static_cast<u32>(std::stoul(value, nullptr, 0)), 1, 2);
+                const auto parsed = ParseU32(value);
+                mod_refresh = std::clamp<u32>(parsed.value_or(1), 1, 2);
+                if (!parsed) {
+                    LOG_WARNING(Loader,
+                                "Built-in mod {} ({}): refresh '{}' not understood, staying at "
+                                "60 FPS",
+                                id, name, value);
+                }
             } else if (key == "wide") {
                 mod_wide = value != "0";
             }

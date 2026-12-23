@@ -181,6 +181,12 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
             return patch_result;
 
         if (!mod.ips.empty()) {
+            if (patch_result == ResultStatus::Success) {
+                LOG_INFO(Loader,
+                         "Built-in mod {} applied over external patches; where both touch the "
+                         "same code, the mod's bytes win",
+                         mod.name);
+            }
             const ResultStatus mod_result = FileSys::Patch::ApplyIpsPatch(mod.ips, code);
             if (mod_result != ResultStatus::Success)
                 return mod_result;
