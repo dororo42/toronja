@@ -412,6 +412,14 @@ std::vector<SettingsRow> BuildGameSearchRows(const std::string& query) {
     return rows;
 }
 
+std::string GetBuiltInMod() {
+    return Settings::values.fps_mod.GetValue();
+}
+
+void SetBuiltInMod(const std::string& mod) {
+    Settings::values.fps_mod = mod;
+}
+
 std::string GetLogFilter() {
     return Settings::values.log_filter.GetValue();
 }

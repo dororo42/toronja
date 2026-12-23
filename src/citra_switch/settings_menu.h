@@ -70,6 +70,8 @@ std::vector<SettingsRow> BuildGameSearchRows(const std::string& query);
 
 // The log filter string, and applying a new one to the running logger.
 std::string GetLogFilter();
+std::string GetBuiltInMod();
+void SetBuiltInMod(const std::string& mod);
 void SetLogFilter(const std::string& filter);
 
 // The 3DS profile name
