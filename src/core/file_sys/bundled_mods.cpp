@@ -5,13 +5,13 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <map>
-#include <utility>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <sstream>
+#include <utility>
 #include <cryptopp/sha.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -20,7 +20,6 @@
 #include "core/file_sys/bundled_mods.h"
 #include "core/file_sys/ncch_container.h"
 
-
 /// Local IPS stretch helper (avoids Loader::BootCode dependency).
 namespace {
 using Stretch = std::pair<u32, u32>;
@@ -28,24 +27,27 @@ std::vector<Stretch> IpsStretchesLocal(const std::vector<u8>& ips) {
     std::vector<Stretch> out;
     const char* data = reinterpret_cast<const char*>(ips.data());
     const std::size_t n = ips.size();
-    if (n < 8 || std::string_view(data, 5) != "PATCH") return out;
+    if (n < 8 || std::string_view(data, 5) != "PATCH")
+        return out;
     std::size_t cursor = 5;
     while (cursor + 5 <= n && std::string_view(data + cursor, 3) != "EOF") {
         const u32 offset = (static_cast<u8>(data[cursor]) << 16) |
                            (static_cast<u8>(data[cursor + 1]) << 8) |
                            static_cast<u8>(data[cursor + 2]);
-        const u32 length = (static_cast<u8>(data[cursor + 3]) << 8) |
-                           static_cast<u8>(data[cursor + 4]);
+        const u32 length =
+            (static_cast<u8>(data[cursor + 3]) << 8) | static_cast<u8>(data[cursor + 4]);
         cursor += 5;
         if (length == 0) {
-            if (cursor + 3 > n) break;
-            const u32 rle_size = (static_cast<u8>(data[cursor]) << 8) |
-                                 static_cast<u8>(data[cursor + 1]);
+            if (cursor + 3 > n)
+                break;
+            const u32 rle_size =
+                (static_cast<u8>(data[cursor]) << 8) | static_cast<u8>(data[cursor + 1]);
             // (RLE record: the size and the one value byte, whatever the size)
             cursor += 3;
             out.emplace_back(offset, rle_size);
         } else {
-            if (cursor + length > n) break;
+            if (cursor + length > n)
+                break;
             cursor += length;
             out.emplace_back(offset, length);
         }
@@ -146,16 +148,15 @@ std::string IpsRecords(const std::string& ips) {
     }
     std::size_t cursor = 5;
     while (cursor + 5 <= ips.size() && ips.compare(cursor, 3, "EOF") != 0) {
-        const std::size_t length = static_cast<u8>(ips[cursor + 3]) << 8 |
-                                   static_cast<u8>(ips[cursor + 4]);
+        const std::size_t length =
+            static_cast<u8>(ips[cursor + 3]) << 8 | static_cast<u8>(ips[cursor + 4]);
         cursor += length == 0 ? 8 : 5 + length;
     }
     return ips.substr(5, std::min(cursor, ips.size()) - 5);
 }
 
 /// Whether two lists of stretches (offset, length) share a byte
-bool Overlap(const std::vector<Stretch>& a,
-             const std::vector<Stretch>& b) {
+bool Overlap(const std::vector<Stretch>& a, const std::vector<Stretch>& b) {
     for (const auto& [a_at, a_size] : a) {
         for (const auto& [b_at, b_size] : b) {
             if (a_at < b_at + b_size && b_at < a_at + a_size) {
@@ -404,7 +405,8 @@ void Survey(u64 title_id, const std::string& header, const std::string& code_has
                 if (const auto parsed = ParseValue(value)) {
                     mod.values.push_back(*parsed);
                 } else {
-                    LOG_WARNING(Loader, "Built-in mod {} for {:016X}: state line not understood: {}",
+                    LOG_WARNING(Loader,
+                                "Built-in mod {} for {:016X}: state line not understood: {}",
                                 mod.id, title_id, value);
                 }
             }
@@ -438,9 +440,8 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
     // (Updates are the game's title with 0xE in the high word: their header is another, so the
     // check below leaves the mod out for them)
     constexpr u64 UPDATE_MASK = 0x0000000e'00000000;
-    const u64 title_id = (program_id & 0x000000ff'00000000) == UPDATE_MASK
-                             ? program_id & ~UPDATE_MASK
-                             : program_id;
+    const u64 title_id =
+        (program_id & 0x000000ff'00000000) == UPDATE_MASK ? program_id & ~UPDATE_MASK : program_id;
     const std::string actual = ExheaderHash(exheader);
     const std::string actual_code = CodeHash(code);
     // (With none chosen too: a save state from a boot with one has its values put back)
@@ -523,14 +524,13 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
         if (!match.ips_file.empty()) {
             ReadWholeFile(dir + match.ips_file, ips);
         }
-        const auto stretches =
-            IpsStretchesLocal(std::vector<u8>(ips.begin(), ips.end()));
+        const auto stretches = IpsStretchesLocal(std::vector<u8>(ips.begin(), ips.end()));
         if (Overlap(written, stretches)) {
             // (Two patches that write the same code: the second would undo some of the first)
             LOG_WARNING(Loader, "Built-in mod {} ({}) left out: it patches code that {} patches",
                         id, name, fmt::join(names, " + "));
-            left_out.push_back(fmt::format("{} was not used: it changes the same code as {}.",
-                                           name, fmt::join(names, " + ")));
+            left_out.push_back(fmt::format("{} was not used: it changes the same code as {}.", name,
+                                           fmt::join(names, " + ")));
             continue;
         }
         written.insert(written.end(), stretches.begin(), stretches.end());
@@ -610,14 +610,14 @@ std::vector<ValueChange> StateValueChanges(const std::vector<u8>& state_code) {
         return values;
     };
     std::vector<ValueChange> changes;
-    // Rules with conditions (see ValueChange): the scene's own, whichever boot saved the state. Those
-    // of the mods this boot uses, where one of them has rules for the place; else the game's values
-    // of any known mod's rules for it (the same rules, once each).
+    // Rules with conditions (see ValueChange): the scene's own, whichever boot saved the state.
+    // Those of the mods this boot uses, where one of them has rules for the place; else the game's
+    // values of any known mod's rules for it (the same rules, once each).
     const auto absolute_from_use = [&](const Place& place) {
         return std::any_of(known.begin(), known.end(), [&](const Known& mod) {
-            return mod.in_use && std::any_of(mod.values.begin(), mod.values.end(), [&](const auto& v) {
-                       return !v.when.empty() && v.place == place;
-                   });
+            return mod.in_use &&
+                   std::any_of(mod.values.begin(), mod.values.end(),
+                               [&](const auto& v) { return !v.when.empty() && v.place == place; });
         });
     };
     for (const Known& mod : known) {
@@ -635,9 +635,10 @@ std::vector<ValueChange> StateValueChanges(const std::vector<u8>& state_code) {
                                .absolute = true,
                                .mod = by_use ? mod.name : std::string{"no mod"},
                                .put_in = by_use};
-            const bool seen = std::any_of(changes.begin(), changes.end(), [&](const ValueChange& c) {
-                return c.place == change.place && c.when == change.when && c.to == change.to;
-            });
+            const bool seen =
+                std::any_of(changes.begin(), changes.end(), [&](const ValueChange& c) {
+                    return c.place == change.place && c.when == change.when && c.to == change.to;
+                });
             if (!seen) {
                 changes.push_back(std::move(change));
             }
@@ -652,11 +653,10 @@ std::vector<ValueChange> StateValueChanges(const std::vector<u8>& state_code) {
             if (!value.when.empty()) {
                 continue;
             }
-            ValueChange change{.place = value.place,
-                               .mod = mod.name,
-                               .put_in = mod.in_use};
+            ValueChange change{.place = value.place, .mod = mod.name, .put_in = mod.in_use};
             if (mod.in_use) {
-                // The game's value, or another mod's the state's boot kept there, becomes this one's
+                // The game's value, or another mod's the state's boot kept there, becomes this
+                // one's
                 change.from = kept_by(value.place, false, true);
                 change.from.push_back(value.game_value);
                 change.to = value.mod_value;

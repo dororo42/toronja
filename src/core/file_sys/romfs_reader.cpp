@@ -77,10 +77,9 @@ std::size_t DirectRomFSReader::ReadFile(std::size_t offset, std::size_t length, 
         LOG_TRACE(Service_FS, "RomFS Cache MISS: page={}, length={}, into={}", page, seg_len,
                   in_page_offset);
 
-        copy_amount =
-            (fetched.valid_size > in_page_offset)
-                ? std::min(in_page_offset + seg_len, fetched.valid_size) - in_page_offset
-                : 0;
+        copy_amount = (fetched.valid_size > in_page_offset)
+                          ? std::min(in_page_offset + seg_len, fetched.valid_size) - in_page_offset
+                          : 0;
         std::memcpy(buffer + read_progress, fetched.data.data() + in_page_offset, copy_amount);
         read_progress += copy_amount;
 
