@@ -15,19 +15,14 @@
 namespace FileSys::Patch {
 
 Loader::ResultStatus ApplyIpsPatch(const std::vector<u8>& ips, std::vector<u8>& buffer) {
-    std::size_t cursor = 5;
-    std::size_t patch_length = ips.size() - 3;
-    std::string ips_header(ips.begin(), ips.begin() + 5);
-
-    if (ips_header != "PATCH") {
+    if (ips.size() < 8 || std::memcmp(ips.data(), "PATCH", 5) != 0) {
         LOG_INFO(Service_FS, "Attempted to load invalid IPS");
         return Loader::ResultStatus::ErrorPatches;
     }
 
-    while (cursor < patch_length) {
-        std::string eof_check(ips.begin() + cursor, ips.begin() + cursor + 3);
-
-        if (eof_check == "EOF")
+    std::size_t cursor = 5;
+    while (cursor + 5 <= ips.size()) {
+        if (ips[cursor] == 'E' && ips[cursor + 1] == 'O' && ips[cursor + 2] == 'F')
             break;
 
         std::size_t offset = ips[cursor] << 16 | ips[cursor + 1] << 8 | ips[cursor + 2];
@@ -35,6 +30,8 @@ Loader::ResultStatus ApplyIpsPatch(const std::vector<u8>& ips, std::vector<u8>& 
 
         // check for an rle record
         if (length == 0) {
+            if (cursor + 8 > ips.size())
+                return Loader::ResultStatus::ErrorPatches;
             length = ips[cursor + 5] << 8 | ips[cursor + 6];
 
             if (buffer.size() < offset + length)
@@ -47,6 +44,9 @@ Loader::ResultStatus ApplyIpsPatch(const std::vector<u8>& ips, std::vector<u8>& 
 
             continue;
         }
+
+        if (cursor + 5 + length > ips.size())
+            return Loader::ResultStatus::ErrorPatches;
 
         if (buffer.size() < offset + length)
             return Loader::ResultStatus::ErrorPatches;

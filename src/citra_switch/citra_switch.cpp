@@ -25,6 +25,7 @@
 #include "citra_switch/usb_storage.h"
 #include "common/horizon_thread.h"
 #include "common/stall_watch.h"
+#include "core/file_sys/bundled_mods.h"
 
 namespace Common {
 void StopAllThreadWorkers();
@@ -631,6 +632,10 @@ void RunGame(PadState& pad, const std::string& rom) {
                 "Artic connection failed. Please check the address and tool/server version");
         } else if (SwitchFrontend::LoadFailed()) {
             SwitchFrontend::SetMenuNotice("Couldn't launch. Please check keys/ROM");
+        } else if (std::string mods_notice = FileSys::BundledMods::TakeNotice();
+                   !mods_notice.empty()) {
+            // Why a built-in mod the user chose was left out on this boot.
+            SwitchFrontend::SetMenuNotice(mods_notice);
         } else if (rom.starts_with("articinio://") || rom.starts_with("articinin://")) {
             const auto installed = SwitchFrontend::GetSystemFileSetupState();
             const bool complete =
