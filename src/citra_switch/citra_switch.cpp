@@ -25,7 +25,13 @@
 #include "citra_switch/usb_storage.h"
 #include "common/horizon_thread.h"
 #include "common/stall_watch.h"
-#include "core/file_sys/bundled_mods.h"
+
+// Declared here rather than via bundled_mods.h: that header's common_types.h
+// conflicts with libnx's u128 once <switch.h> is included (the reason SetRoot
+// lives in config.cpp too).
+namespace FileSys::BundledMods {
+std::string TakeNotice();
+}
 
 namespace Common {
 void StopAllThreadWorkers();
