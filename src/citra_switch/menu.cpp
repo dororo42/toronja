@@ -3324,6 +3324,14 @@ private:
                 settings_dirty = true;
             }
             break;
+        case SettingsModal::BuiltInMod:
+            if (const auto text = PromptSettingText(
+                    "Built-in FPS mod", "e.g. fps60, fps120, fps60+freecam (empty=off)",
+                    Settings::values.fps_mod.GetValue(), 128)) {
+                Settings::values.fps_mod = *text;
+                settings_dirty = true;
+            }
+            break;
         case SettingsModal::ResetDefaults:
             OpenPresetPicker();
             break;

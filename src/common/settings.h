@@ -721,6 +721,9 @@ struct Values {
     Setting<std::string> web_api_url{"", Keys::web_api_url};
     Setting<std::string> network_token{"", Keys::network_token};
 
+    // Built-in frame-rate mods (FileSys::BundledMods)
+    Setting<std::string> fps_mod{"", Keys::fps_mod};
+
     // Miscellaneous
     Setting<std::string> log_filter{"*:Info", Keys::log_filter};
     Setting<std::string> log_regex_filter{"", Keys::log_regex_filter};

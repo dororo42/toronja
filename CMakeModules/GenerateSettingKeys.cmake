@@ -7,6 +7,7 @@
 # Shared setting keys (multi-platform)
 foreach(KEY IN ITEMS
     "use_artic_base_controller"
+    "fps_mod"
     "enable_gamemode"
     "use_cpu_jit"
     "fastmem"

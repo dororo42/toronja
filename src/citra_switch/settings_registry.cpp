@@ -1114,6 +1114,13 @@ void BuildEnhancements(std::vector<SettingEntry>& out) {
                  EntryFlag::None, QuickSection::Graphics},
                 v.anisotropic_filtering, kAnisotropyNames);
 
+    t.Group("Frame Rate Mods");
+    t.Ini("Utility");
+    t << PersistedModal({"Built-in FPS Mod",
+                         "Bundled 60/120 FPS patches by game (e.g. fps60, fps120). Restart game."},
+                        SettingsModal::BuiltInMod, v.fps_mod,
+                        [] { return Settings::values.fps_mod.GetValue(); });
+
     t.Group("Custom Textures");
     t.Ini("Utility");
     t << Toggle({"Custom Textures", "Loads a texture pack from load/textures/<title id>/.",

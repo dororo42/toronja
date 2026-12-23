@@ -31,6 +31,8 @@ add_library(citra_core STATIC EXCLUDE_FROM_ALL
     dumping/backend.h
     dumping/ffmpeg_backend.cpp
     dumping/ffmpeg_backend.h
+    file_sys/bundled_mods.cpp
+    file_sys/bundled_mods.h
     file_sys/archive_artic.cpp
     file_sys/archive_artic.h
     file_sys/archive_backend.cpp

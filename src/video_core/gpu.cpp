@@ -14,6 +14,7 @@
 #include "common/settings.h"
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
+#include "core/file_sys/bundled_mods.h"
 #include "core/core_timing.h"
 #include "core/frontend/emu_window.h"
 #include "core/hle/service/gsp/gsp_gpu.h"
@@ -878,8 +879,9 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
     }
 #endif
 
-    // Reschedule recurrent event
-    impl->timing.ScheduleEvent(FRAME_TICKS - cycles_late, impl->vblank_event);
+    // Reschedule recurrent event, honoring the built-in frame-rate mod's display multiplier
+    const u32 multiplier = std::max<u32>(FileSys::BundledMods::RefreshMultiplier(), 1u);
+    impl->timing.ScheduleEvent(FRAME_TICKS / multiplier - cycles_late, impl->vblank_event);
 }
 
 void GPU::ProcessWriteReg(const WriteRegCommand& data) {

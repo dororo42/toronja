@@ -65,6 +65,7 @@ enum class SettingsModal {
     LayoutCycle,
     ControllerMap,
     LogFilter,
+    BuiltInMod,
     ResetDefaults,
     ClearShaderCache,
     CheckForUpdates,
