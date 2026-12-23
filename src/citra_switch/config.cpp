@@ -66,8 +66,9 @@ bool Rehome(std::string& text) {
             }
         }
         if (value_start) {
-            text.replace(at, kOldUserDir.size(), kDefaultUserDir);
-            from = at + kDefaultUserDir.size();
+            static constexpr std::string_view kNew{kDefaultUserDir};
+            text.replace(at, kOldUserDir.size(), kNew);
+            from = at + kNew.size();
             changed = true;
         } else {
             from = at + kOldUserDir.size();
