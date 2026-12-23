@@ -24,7 +24,6 @@
 #include "citra_switch/overlay_menu.h"
 #include "citra_switch/usb_storage.h"
 #include "common/horizon_thread.h"
-#include "core/file_sys/bundled_mods.h"
 #include "common/stall_watch.h"
 
 namespace Common {
@@ -676,8 +675,6 @@ int main(int argc, char* argv[]) {
 
     // Resolve SD-card dirs and create folders/files if not present
     const int launch_count = SwitchFrontend::Bootstrap();
-    // Built-in frame-rate mods: point to the bundled mods folder on the SD card.
-    FileSys::BundledMods::SetRoot("sdmc:/switch/toronja/mods/");
     SWITCH2_BOOT_MARK("03 bootstrap done");
     std::printf("FS & logging up (launch #%d). Logs are located at sdmc:/switch/toronja/log/\n",
                 launch_count);

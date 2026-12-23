@@ -17,6 +17,7 @@
 #include "common/logging/filter.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
+#include "core/file_sys/bundled_mods.h"
 #include "common/string_util.h"
 #include "citra_switch/camera/still_image_camera.h"
 #include "citra_switch/config.h"
@@ -379,6 +380,8 @@ namespace SwitchFrontend {
 int Bootstrap() {
     // Resolve the dekopon directory and create its standard subdirectories.
     FileUtil::SetUserPath(ReadUserDirPointer());
+    // Built-in frame-rate mods live on the SD card.
+    FileSys::BundledMods::SetRoot("sdmc:/switch/toronja/mods/");
     s_active_user_dir = FileUtil::GetUserPath(FileUtil::UserPath::UserDir);
     s_paths.user_dir = s_active_user_dir;
     FileUtil::CreateFullPath(s_active_user_dir + "amiibo/");
