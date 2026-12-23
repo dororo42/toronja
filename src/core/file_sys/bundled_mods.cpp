@@ -90,8 +90,12 @@ std::string Trim(const std::string& s) {
     return s.substr(first, s.find_last_not_of(" \t\r\n") - first + 1);
 }
 
-/// A whole number as mod.ini accepts it (0x hex included), or nullopt if the line has none
+/// A whole number as mod.ini accepts it (0x hex included), or nullopt if the line has none.
+/// (A sign is rejected: std::stoul wraps "-1" to the top of the range instead of failing.)
 std::optional<u32> ParseU32(const std::string& s) {
+    if (s.find_first_of("+-") != std::string::npos) {
+        return std::nullopt;
+    }
     try {
         return static_cast<u32>(std::stoul(s, nullptr, 0));
     } catch (const std::exception&) {
@@ -519,10 +523,26 @@ Use Begin(u64 program_id, const ExHeader_Header& exheader, std::span<const u8> c
                                            name));
             continue;
         }
+        // (A .bss far above any game's real need is a broken mod.ini: applying it would try to
+        // reserve gigabytes)
+        constexpr u32 MAX_MOD_BSS = 0x02000000; // 32 MB
         const u32 bss = match.bss;
+        if (bss > MAX_MOD_BSS) {
+            LOG_WARNING(Loader, "Built-in mod {} ({}): .bss 0x{:X} is not plausible", id, name,
+                        bss);
+            left_out.push_back(fmt::format("{} was not used: its .bss size looks wrong.", name));
+            continue;
+        }
         std::string ips;
         if (!match.ips_file.empty()) {
             ReadWholeFile(dir + match.ips_file, ips);
+            if (ips.empty()) {
+                LOG_WARNING(Loader, "Built-in mod {} ({}): {} is missing or empty", id, name,
+                            match.ips_file);
+                left_out.push_back(fmt::format("{} was not used: its {} is missing or empty.",
+                                               name, match.ips_file));
+                continue;
+            }
         }
         const auto stretches = IpsStretchesLocal(std::vector<u8>(ips.begin(), ips.end()));
         if (Overlap(written, stretches)) {
